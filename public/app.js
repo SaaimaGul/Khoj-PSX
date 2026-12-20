@@ -9,6 +9,15 @@ const state = {
   }
 };
 
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  }[char]));
+}
 function money(value, digits = 2) {
   if (value == null || Number.isNaN(Number(value))) return "n/a";
   return Number(value).toLocaleString("en-PK", { maximumFractionDigits: digits, minimumFractionDigits: digits });
@@ -79,9 +88,14 @@ function journey() {
       <h1>Zero to first trade in four steps</h1>
       <p class="lede">Practice on PIBTL’s latest PSX quote. Paper fills stay in this browser. Nothing here places a real order.</p>
       <div class="steps">
-        ${[1,2,3,4].map((n) => `<button data-step="${n}" class="${n === step ? "active" : ""}">0${n}</button>`).join("")}
+        ${[
+          [1, "Goal", "Profile"],
+          [2, "Learn", "Notes"],
+          [3, "Paper", "Practice"],
+          [4, "Order", "Checklist"]
+        ].map(([n, title, detail]) => `<button data-step="${n}" class="${n === step ? "active" : ""}"><span>0${n}</span><div><strong>${title}</strong><small>${detail}</small></div></button>`).join("")}
       </div>
-      <div id="journey-body"></div>
+      <div id="journey-body" class="journey-panel"></div>
     </section>
   `;
   document.querySelectorAll(".steps button").forEach((btn) => {
@@ -97,9 +111,9 @@ function renderStep(step) {
       <h2>Goal profiling</h2>
       <p>Match risk appetite to sectors that commonly sit inside the KSE-100 conversation. This is a learning map, not a stock tip.</p>
       <div class="choice">
-        <label><input type="radio" name="risk" value="careful" ${state.journey.risk === "careful" ? "checked" : ""}/> Careful: I care more about not losing money than about a fast gain. Prefer steadier cash businesses and broad exposure.</label>
-        <label><input type="radio" name="risk" value="balanced" ${state.journey.risk === "balanced" ? "checked" : ""}/> Balanced: I can sit through a down year if the business still earns.</label>
-        <label><input type="radio" name="risk" value="bold" ${state.journey.risk === "bold" ? "checked" : ""}/> Bold: I accept large price swings, including a 30% fall.</label>
+        <label><input type="radio" name="risk" value="careful" ${state.journey.risk === "careful" ? "checked" : ""}/><div><strong>Careful</strong><span>I care more about not losing money than about a fast gain. Prefer steadier cash businesses and broad exposure.</span></div></label>
+        <label><input type="radio" name="risk" value="balanced" ${state.journey.risk === "balanced" ? "checked" : ""}/><div><strong>Balanced</strong><span>I can sit through a down year if the business still earns.</span></div></label>
+        <label><input type="radio" name="risk" value="bold" ${state.journey.risk === "bold" ? "checked" : ""}/><div><strong>Bold</strong><span>I accept large price swings, including a 30% fall.</span></div></label>
       </div>
       <div class="actions"><button class="btn" id="save-risk">Save profile</button></div>
       <div id="risk-out" class="section"></div>
@@ -117,7 +131,7 @@ function renderStep(step) {
   if (step === 2) {
     body.innerHTML = `
       <h2>Interactive learning</h2>
-      <div class="grid two">
+      <div class="grid two lesson-grid">
         <article class="card"><h3>Dividends</h3><p>A cash dividend is a share of profit paid to shareholders. It is not guaranteed. PIBTL’s 27 Oct 2026 results marked cash dividend, bonus, and right shares as nil.</p></article>
         <article class="card"><h3>ETFs</h3><p>An exchange-traded fund holds a basket. One purchase can spread company-specific risk that a single name such as PIBTL cannot.</p></article>
         <article class="card"><h3>LDCP and circuit breakers</h3><p>LDCP is the last day’s closing price. Circuit breakers cap how far a share may move in a session. PIBTL’s quote page shows both.</p></article>
@@ -139,7 +153,7 @@ function renderStep(step) {
     body.innerHTML = `
       <h2>Guided first order</h2>
       <p>A real order needs a broker and a CDC account. Rehearse the ticket here, then take the same checklist to a licensed broker.</p>
-      <ol>
+      <ol class="order-list">
         <li>Confirm you are using money you can leave invested.</li>
         <li>Read the latest PIBTL quote: price, LDCP, and circuit breaker.</li>
         <li>Open the statement reader and check profit, margin, debt, and cash.</li>
@@ -158,7 +172,7 @@ function showRisk() {
     bold: "Learning map: cyclical and price-volatile sectors, including transport, can fit a bold profile only after the filing is read. PIBTL’s YTD decline is the teaching case, not a recommendation."
   };
   const out = document.getElementById("risk-out");
-  if (out) out.innerHTML = `<article class="card"><strong>${state.journey.risk}</strong><p>${map[state.journey.risk]}</p></article>`;
+  if (out) out.innerHTML = `<article class="card"><strong>${state.journey.risk[0].toUpperCase()}${state.journey.risk.slice(1)} profile</strong><p>${map[state.journey.risk]}</p></article>`;
 }
 
 function bars(series, label) {
@@ -171,7 +185,7 @@ function bars(series, label) {
 
 async function reader() {
   setNav("reader");
-  app.innerHTML = `<section class="card loading">Reading PIBTL from dps.psx.com.pk…</section>`;
+  app.innerHTML = `<section class="card loading">Reading PIBTL from dps.psx.com.pk and asking the language model…</section>`;
   try {
     const data = state.reader || await loadReader("PIBTL");
     const { company, reader: note } = data;
@@ -190,9 +204,10 @@ async function reader() {
       </section>
       <section class="grid two section">
         <article class="card">
-          <div class="kicker">30-second summary</div>
+          <div class="kicker">LLM 30-second summary</div>
           <h2>What the latest numbers say</h2>
-          ${note.summary.map((line) => `<p>${line}</p>`).join("")}
+          <p class="muted">${note.llm?.configured ? `Written by ${escapeHtml(note.llm.provider)} · ${escapeHtml(note.llm.model)} from the PIBTL fact pack.` : escapeHtml(note.llm?.message || "LLM key is not configured.")}</p>
+          ${note.summary.map((line) => `<p>${escapeHtml(line)}</p>`).join("")}
         </article>
         <article class="card" style="display:grid;place-items:center;text-align:center">
           <div class="kicker">Visual health score</div>
@@ -233,7 +248,7 @@ async function reader() {
       </section>
       <section class="grid two section">
         <article class="card">
-          <div class="kicker">Ask the report</div>
+          <div class="kicker">Ask the report · LLM</div>
           <h2>Plain-English Q&A</h2>
           <div class="chat" id="chat"></div>
           <form class="ask" id="ask-form">
@@ -265,8 +280,8 @@ async function reader() {
       });
       const reply = await res.json();
       const chat = document.getElementById("chat");
-      chat.insertAdjacentHTML("beforeend", `<div class="bubble"><strong>You</strong><p>${question}</p></div>
-        <div class="bubble"><strong>Reader</strong><p>${reply.answer || reply.error}</p>${(reply.citations || []).map((c) => `<a class="cite" href="${c.url}" target="_blank" rel="noreferrer">${c.label}</a>`).join("")}</div>`);
+      chat.insertAdjacentHTML("beforeend", `<div class="bubble"><strong>You</strong><p>${escapeHtml(question)}</p></div>
+        <div class="bubble"><strong>${escapeHtml(reply.llm?.provider || "Reader")}</strong><p>${escapeHtml(reply.answer || reply.error)}</p>${(reply.citations || []).map((c) => `<a class="cite" href="${c.url}" target="_blank" rel="noreferrer">${escapeHtml(c.label)}</a>`).join("")}</div>`);
       document.getElementById("question").value = "";
     };
   } catch (err) {
@@ -367,9 +382,10 @@ function architecture() {
         <div class="arrow">normalizes numbers and citations</div>
         <div class="lane"><h3>Reader engine</h3><div class="nodes">
           <div class="node"><strong>Parser</strong>HTML tables to structured quote and financials</div>
-          <div class="node"><strong>Summary</strong>Revenue, profit, EPS, margins</div>
+          <div class="node"><strong>Fact pack</strong>Quote, financials, filing, flags, peers</div>
+          <div class="node"><strong>LLM API</strong>Writes the brief and answers questions from those facts</div>
           <div class="node"><strong>Red flags</strong>Margins, debt, cash flow, payout, price drawdown</div>
-          <div class="node"><strong>Peers + Q&A</strong>P/E comparison and cited answers</div>
+          <div class="node"><strong>Citations</strong>Every answer points back to DPS or the filing PDF</div>
         </div></div>
         <div class="arrow">returns plain language plus source links</div>
         <div class="lane"><h3>Fallback</h3><div class="nodes"><div class="node"><strong>Cached PIBTL snapshot</strong>Used only if the live portal fetch fails, and labeled as cached</div></div></div>
