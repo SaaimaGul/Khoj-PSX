@@ -1,7 +1,8 @@
 const express = require("express");
 const path = require("path");
 const { getCompany } = require("./lib/psx");
-const { buildReader, answerQuestion } = require("./lib/analyst");
+const { buildReader, answerWithLlm, writeBrief } = require("./lib/analyst");
+const llm = require("./lib/llm");
 
 const app = express();
 const PORT = process.env.PORT || 3780;
@@ -14,7 +15,12 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "khoj-psx", source: "https://dps.psx.com.pk/company/PIBTL" });
+  res.json({
+    ok: true,
+    service: "khoj-psx",
+    source: "https://dps.psx.com.pk/company/PIBTL",
+    llm: llm.status()
+  });
 });
 
 app.get("/api/company/:symbol", async (req, res) => {
@@ -44,7 +50,16 @@ app.get("/api/reader/:symbol", async (req, res) => {
   try {
     const company = await getCompany(req.params.symbol);
     const peers = await loadPeers(company);
-    res.json({ company, reader: buildReader(company, peers) });
+    const reader = buildReader(company, peers);
+    try {
+      const brief = await writeBrief(company, reader);
+      reader.summary = brief.summary;
+      reader.llm = brief.llm;
+    } catch (err) {
+      reader.llm = { configured: true, error: err.message };
+      reader.summary = [`The LLM brief could not be written: ${err.message}`];
+    }
+    res.json({ company, reader });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
@@ -56,7 +71,7 @@ app.post("/api/ask", async (req, res) => {
     const company = await getCompany(symbol);
     const peers = await loadPeers(company);
     const reader = buildReader(company, peers);
-    res.json(answerQuestion(company, reader, req.body.question));
+    res.json(await answerWithLlm(company, reader, req.body.question));
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
