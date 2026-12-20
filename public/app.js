@@ -1,6 +1,8 @@
 const app = document.getElementById("app");
 const state = {
   reader: null,
+  symbol: (localStorage.getItem("khoj-symbol") || "PIBTL").toUpperCase(),
+  companies: [],
   journey: JSON.parse(localStorage.getItem("khoj-journey") || localStorage.getItem("raah-journey") || "{}"),
   book: JSON.parse(localStorage.getItem("khoj-book") || localStorage.getItem("raah-book") || "null") || {
     cash: 100000,
@@ -8,6 +10,7 @@ const state = {
     fills: []
   }
 };
+state.book.fills = (state.book.fills || []).map((fill) => ({ symbol: fill.symbol || "PIBTL", ...fill }));
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -34,11 +37,54 @@ function signed(value) {
 function saveJourney() { localStorage.setItem("khoj-journey", JSON.stringify(state.journey)); }
 function saveBook() { localStorage.setItem("khoj-book", JSON.stringify(state.book)); }
 
-async function loadReader(symbol = "PIBTL") {
+function selectedCompany() {
+  return state.companies.find((item) => item.symbol === state.symbol) || { symbol: state.symbol, name: state.symbol };
+}
+
+function renderPicker() {
+  const filter = document.getElementById("company-filter");
+  const select = document.getElementById("company-select");
+  if (!filter || !select) return;
+  const query = filter.value.trim().toLowerCase();
+  const rows = state.companies.filter((item) => !query || item.symbol.toLowerCase().includes(query) || item.name.toLowerCase().includes(query));
+  const visible = rows.some((item) => item.symbol === state.symbol) ? rows : [selectedCompany(), ...rows];
+  select.innerHTML = visible.map((item) => `<option value="${item.symbol}" ${item.symbol === state.symbol ? "selected" : ""}>${item.symbol} · ${escapeHtml(item.name)}</option>`).join("");
+}
+
+function setSymbol(symbol) {
+  const next = String(symbol || "PIBTL").toUpperCase();
+  if (next === state.symbol && state.reader?.company?.symbol === next) {
+    renderPicker();
+    return;
+  }
+  state.symbol = next;
+  state.reader = null;
+  localStorage.setItem("khoj-symbol", next);
+  renderPicker();
+  route();
+}
+
+async function loadCompanies() {
+  try {
+    const res = await fetch("/api/companies");
+    const rows = await res.json();
+    state.companies = Array.isArray(rows) ? rows : [];
+  } catch (_err) {
+    state.companies = [
+      { symbol: "PIBTL", name: "Pakistan International Bulk Terminal" },
+      { symbol: "SYS", name: "Systems Limited" },
+      { symbol: "MEBL", name: "Meezan Bank" }
+    ];
+  }
+  if (!state.companies.some((item) => item.symbol === state.symbol)) state.symbol = "PIBTL";
+  renderPicker();
+}
+
+async function loadReader(symbol = state.symbol) {
   const res = await fetch(`/api/reader/${symbol}`);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Could not load PSX data");
-  state.reader = data;
+  if (symbol === state.symbol) state.reader = data;
   return data;
 }
 
@@ -52,10 +98,10 @@ function home() {
     <section class="hero">
       <div class="kicker">Hackathon MVP · Democratizing PSX investing</div>
       <h1>From a first PSX question to a filing you can actually read.</h1>
-      <p class="lede">Khoj PSX joins two products from the brief: a guided investment journey for new investors, and an AI statement reader that turns PIBTL’s public PSX page and September 2026 results into plain-language notes with citations.</p>
+      <p class="lede">Khoj PSX joins two products from the brief: a guided investment journey for new investors, and an AI statement reader that turns a chosen company’s public PSX page into plain-language notes with citations. PIBTL also includes the September 2026 results extract.</p>
       <div class="actions">
         <a class="btn" href="#/journey">Start the journey</a>
-        <a class="btn secondary" href="#/reader">Read PIBTL</a>
+        <a class="btn secondary" href="#/reader">Read ${escapeHtml(state.symbol)}</a>
         <a class="btn amber" href="#/architecture">See the architecture</a>
       </div>
     </section>
@@ -73,7 +119,7 @@ function home() {
       <article class="card">
         <div class="kicker">Idea 02</div>
         <h2>AI statement reader</h2>
-        <p>30-second summary, red-flag checks, transport-peer comparison, and ask-the-report answers tied to the DPS page or the filing PDF.</p>
+        <p>30-second summary, red-flag checks, sector-peer comparison, and ask-the-report answers tied to the DPS page or the filing PDF.</p>
       </article>
     </section>
   `;
@@ -86,7 +132,7 @@ function journey() {
     <section class="hero">
       <div class="kicker">Pillar 01 · Entry and confidence</div>
       <h1>Zero to first trade in four steps</h1>
-      <p class="lede">Practice on PIBTL’s latest PSX quote. Paper fills stay in this browser. Nothing here places a real order.</p>
+      <p class="lede">Practice on ${escapeHtml(state.symbol)}’s latest PSX quote. Paper fills stay in this browser. Nothing here places a real order.</p>
       <div class="steps">
         ${[
           [1, "Goal", "Profile"],
@@ -132,10 +178,10 @@ function renderStep(step) {
     body.innerHTML = `
       <h2>Interactive learning</h2>
       <div class="grid two lesson-grid">
-        <article class="card"><h3>Dividends</h3><p>A cash dividend is a share of profit paid to shareholders. It is not guaranteed. PIBTL’s 27 Oct 2026 results marked cash dividend, bonus, and right shares as nil.</p></article>
-        <article class="card"><h3>ETFs</h3><p>An exchange-traded fund holds a basket. One purchase can spread company-specific risk that a single name such as PIBTL cannot.</p></article>
-        <article class="card"><h3>LDCP and circuit breakers</h3><p>LDCP is the last day’s closing price. Circuit breakers cap how far a share may move in a session. PIBTL’s quote page shows both.</p></article>
-        <article class="card"><h3>P/E in one line</h3><p>P/E is price divided by earnings per share. PIBTL’s DPS page shows trailing P/E from unconsolidated financials. Compare it with sector peers before treating it as cheap.</p></article>
+        <article class="card"><h3>Dividends</h3><p>A cash dividend is a share of profit paid to shareholders. It is not guaranteed. ${state.symbol === "PIBTL" ? "PIBTL’s 27 Oct 2026 results marked cash dividend, bonus, and right shares as nil." : `Check ${escapeHtml(state.symbol)}’s latest results announcement before expecting a payout.`}</p></article>
+        <article class="card"><h3>ETFs</h3><p>An exchange-traded fund holds a basket. One purchase can spread company-specific risk that a single name such as ${escapeHtml(state.symbol)} cannot.</p></article>
+        <article class="card"><h3>LDCP and circuit breakers</h3><p>LDCP is the last day’s closing price. Circuit breakers cap how far a share may move in a session. ${escapeHtml(state.symbol)}’s quote page shows both.</p></article>
+        <article class="card"><h3>P/E in one line</h3><p>P/E is price divided by earnings per share. ${escapeHtml(state.symbol)}’s DPS page shows trailing P/E from unconsolidated financials. Compare it with sector peers before treating it as cheap.</p></article>
       </div>
       <div class="actions"><button class="btn" id="learned">I have read these four notes</button></div>
     `;
@@ -147,7 +193,7 @@ function renderStep(step) {
     };
   }
   if (step === 3) {
-    body.innerHTML = `<h2>Paper trading</h2><p>Use the paper desk to buy or sell PIBTL with virtual cash at the latest DPS price.</p><div class="actions"><a class="btn" href="#/trade">Open paper desk</a></div>`;
+    body.innerHTML = `<h2>Paper trading</h2><p>Use the paper desk to buy or sell ${escapeHtml(state.symbol)} with virtual cash at the latest DPS price.</p><div class="actions"><a class="btn" href="#/trade">Open paper desk</a></div>`;
   }
   if (step === 4) {
     body.innerHTML = `
@@ -155,21 +201,21 @@ function renderStep(step) {
       <p>A real order needs a broker and a CDC account. Rehearse the ticket here, then take the same checklist to a licensed broker.</p>
       <ol class="order-list">
         <li>Confirm you are using money you can leave invested.</li>
-        <li>Read the latest PIBTL quote: price, LDCP, and circuit breaker.</li>
+        <li>Read the latest ${escapeHtml(state.symbol)} quote: price, LDCP, and circuit breaker.</li>
         <li>Open the statement reader and check profit, margin, debt, and cash.</li>
         <li>Choose a quantity whose cost fits the cash you planned to use.</li>
         <li>Place the live order only in your broker’s app, during market hours.</li>
       </ol>
-      <div class="actions"><a class="btn" href="#/reader">Review PIBTL first</a><a class="btn secondary" href="#/trade">Rehearse on the paper desk</a></div>
+      <div class="actions"><a class="btn" href="#/reader">Review ${escapeHtml(state.symbol)} first</a><a class="btn secondary" href="#/trade">Rehearse on the paper desk</a></div>
     `;
   }
 }
 
 function showRisk() {
   const map = {
-    careful: "Learning map: broad exposure, dividend-paying large companies, and a smaller single-stock sleeve. Transport names such as PIBTL can swing hard, so they stay outside a careful first allocation.",
-    balanced: "Learning map: a core of larger KSE-100 sectors, plus one researched company. PIBTL can be studied here because earnings recovered, while the share price is still well below its 52-week high.",
-    bold: "Learning map: cyclical and price-volatile sectors, including transport, can fit a bold profile only after the filing is read. PIBTL’s YTD decline is the teaching case, not a recommendation."
+    careful: "Learning map: broad exposure, dividend-paying large companies, and a smaller single-stock sleeve. A single company can swing hard, so it stays outside a careful first allocation.",
+    balanced: `Learning map: a core of larger KSE-100 sectors, plus one researched company. ${state.symbol} can be studied here after the quote, profit, and peer P/E are read.`,
+    bold: `Learning map: cyclical and price-volatile sectors can fit a bold profile only after the filing is read. ${state.symbol} is a study case, not a recommendation.`
   };
   const out = document.getElementById("risk-out");
   if (out) out.innerHTML = `<article class="card"><strong>${state.journey.risk[0].toUpperCase()}${state.journey.risk.slice(1)} profile</strong><p>${map[state.journey.risk]}</p></article>`;
@@ -177,6 +223,7 @@ function showRisk() {
 
 function bars(series, label) {
   const values = series.map((item) => item.value).filter((v) => v != null);
+  if (!values.length) return `<p class="muted">This line was not published on the DPS financials panel.</p>`;
   const max = Math.max(...values.map((v) => Math.abs(v)), 1);
   return `<div class="bars">${series.map((item) => `
     <div class="bar-row"><span>${item.period}</span><div class="bar"><i style="width:${item.value == null ? 0 : Math.max(4, Math.abs(item.value) / max * 100)}%"></i></div><span class="num">${item.value == null ? "n/a" : whole(item.value)}</span></div>
@@ -185,20 +232,23 @@ function bars(series, label) {
 
 async function reader() {
   setNav("reader");
-  app.innerHTML = `<section class="card loading">Reading PIBTL from dps.psx.com.pk and asking the language model…</section>`;
+  app.innerHTML = `<section class="card loading">Reading ${escapeHtml(state.symbol)} from dps.psx.com.pk and asking the language model…</section>`;
   try {
-    const data = state.reader || await loadReader("PIBTL");
+    const requested = state.symbol;
+    const data = state.reader?.company?.symbol === requested ? state.reader : await loadReader(requested);
+    if (requested !== state.symbol) return;
     const { company, reader: note } = data;
     const h = note.highlights;
+    const topLabel = h.salesLabel || "Sales";
     app.innerHTML = `
       <section class="hero">
         <div class="kicker">Pillar 02 · Intelligence and clarity</div>
         <h1>${company.symbol} statement reader</h1>
-        <p class="lede">${company.name} · ${company.sector} · quote as of ${company.asOf}. Source: <a href="${company.sourceUrl}" target="_blank" rel="noreferrer">dps.psx.com.pk/company/PIBTL</a>${company.live ? "" : " · showing the cached portal snapshot because the live fetch failed"}.</p>
+        <p class="lede">${escapeHtml(company.name)} · ${escapeHtml(company.sector)} · quote as of ${escapeHtml(company.asOf)}. Source: <a href="${company.sourceUrl}" target="_blank" rel="noreferrer">dps.psx.com.pk/company/${escapeHtml(company.symbol)}</a>${company.live ? "" : " · showing the cached portal snapshot because the live fetch failed"}.</p>
         <div class="grid four section">
           <div class="stat"><span>Last price</span><strong>Rs ${money(company.price)}</strong>${signed(company.changePercent)}</div>
           <div class="stat"><span>P/E TTM</span><strong>${company.quote.pe == null ? "N/A" : money(company.quote.pe)}</strong><span class="muted">DPS, unconsolidated</span></div>
-          <div class="stat"><span>FY ${h.annualPeriod} EPS</span><strong>${money(h.eps)}</strong><span class="muted">Sales Rs ${whole(h.sales)}k</span></div>
+          <div class="stat"><span>FY ${h.annualPeriod || ""} EPS</span><strong>${money(h.eps)}</strong><span class="muted">${escapeHtml(topLabel)} Rs ${whole(h.sales)}k</span></div>
           <div class="stat"><span>Derived ROE</span><strong>${h.roe == null ? "n/a" : money(h.roe) + "%"}</strong><span class="muted">Filing equity</span></div>
         </div>
       </section>
@@ -206,7 +256,7 @@ async function reader() {
         <article class="card">
           <div class="kicker">LLM 30-second summary</div>
           <h2>What the latest numbers say</h2>
-          <p class="muted">${note.llm?.configured ? `Written by ${escapeHtml(note.llm.provider)} · ${escapeHtml(note.llm.model)} from the PIBTL fact pack.` : escapeHtml(note.llm?.message || "LLM key is not configured.")}</p>
+          <p class="muted">${note.llm?.configured ? `Written by ${escapeHtml(note.llm.provider)} · ${escapeHtml(note.llm.model)} from the ${escapeHtml(company.symbol)} fact pack.` : escapeHtml(note.llm?.message || "LLM key is not configured.")}</p>
           ${note.summary.map((line) => `<p>${escapeHtml(line)}</p>`).join("")}
         </article>
         <article class="card" style="display:grid;place-items:center;text-align:center">
@@ -217,7 +267,7 @@ async function reader() {
         </article>
       </section>
       <section class="grid two section">
-        <article class="card"><h3>Annual sales, Rs thousand</h3>${bars(note.charts.annualSales, "DPS annual financials")}</article>
+        <article class="card"><h3>Annual ${escapeHtml(topLabel.toLowerCase())}, Rs thousand</h3>${bars(note.charts.annualSales, "DPS annual financials")}</article>
         <article class="card"><h3>Annual profit after tax, Rs thousand</h3>${bars(note.charts.annualProfit, "DPS annual financials")}</article>
       </section>
       <section class="card section">
@@ -228,15 +278,15 @@ async function reader() {
         `).join("")}</div>
       </section>
       <section class="card section">
-        <div class="kicker">Peer benchmarking · Transport</div>
+        <div class="kicker">Peer benchmarking · ${escapeHtml(company.sector || "Sector")}</div>
         <h2>P/E against sector rivals</h2>
-        <p class="muted">P/E and price come from each company’s DPS page. ROE is filled only for PIBTL, using FY profit and filing equity. Other peers do not publish ROE on the quote page.</p>
+        <p class="muted">P/E and price come from each company’s DPS page. ROE is filled only when equity was taken from a filing extract. Other companies do not publish ROE on the quote page.</p>
         <table>
           <thead><tr><th>Symbol</th><th>Company</th><th class="num">Price</th><th class="num">P/E</th><th class="num">Net margin</th><th class="num">ROE</th><th class="num">YTD</th></tr></thead>
           <tbody>
             ${note.peers.map((peer) => `<tr>
               <td><a href="${peer.sourceUrl}" target="_blank" rel="noreferrer">${peer.symbol}</a></td>
-              <td>${peer.name || ""}</td>
+              <td>${escapeHtml(peer.name || "")}</td>
               <td class="num">${money(peer.price)}</td>
               <td class="num">${peer.pe == null ? "N/A" : money(peer.pe)}</td>
               <td class="num">${peer.netMargin == null ? "n/a" : money(peer.netMargin) + "%"}</td>
@@ -258,12 +308,12 @@ async function reader() {
         </article>
         <article class="card">
           <div class="kicker">Filing extracts</div>
-          <h2>September 2026 results</h2>
+          <h2>${note.filing ? escapeHtml(note.filing.incomeStatement.period) : "Filing extract"}</h2>
           ${note.filing ? `
             <p>Revenue Rs ${whole(note.filing.incomeStatement.revenue.current)} thousand. Net profit Rs ${whole(note.filing.incomeStatement.netProfit.current)} thousand. EPS ${money(note.filing.incomeStatement.eps.current)}.</p>
             <p>Cash Rs ${whole(note.filing.balanceSheet.cashAndBank.current)} thousand. Equity Rs ${whole(note.filing.balanceSheet.totalEquity.current)} thousand. Operating cash flow Rs ${whole(note.filing.cashFlow.operatingCashFlow.current)} thousand.</p>
             <p><a href="${note.filing.source.pdf}" target="_blank" rel="noreferrer">Open results PDF</a> · <a href="${note.filing.source.quarterlyReportPdf}" target="_blank" rel="noreferrer">Quarterly report</a></p>
-          ` : "<p>No filing extract is attached for this symbol.</p>"}
+          ` : `<p>No filing extract is attached for ${escapeHtml(company.symbol)}. Debt, cash, and cash flow stay blank until a results extract is added. The DPS page still supplies price, profit, EPS, and margins.</p>`}
           <p class="muted">${note.disclaimer}</p>
         </article>
       </section>
@@ -276,7 +326,7 @@ async function reader() {
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol: "PIBTL", question })
+        body: JSON.stringify({ symbol: state.symbol, question })
       });
       const reply = await res.json();
       const chat = document.getElementById("chat");
@@ -291,16 +341,18 @@ async function reader() {
 
 async function trade() {
   setNav("trade");
-  app.innerHTML = `<section class="card loading">Loading the PIBTL quote…</section>`;
+  app.innerHTML = `<section class="card loading">Loading the ${escapeHtml(state.symbol)} quote…</section>`;
   try {
-    const data = state.reader || await loadReader("PIBTL");
+    const requested = state.symbol;
+    const data = state.reader?.company?.symbol === requested ? state.reader : await loadReader(requested);
+    if (requested !== state.symbol) return;
     const company = data.company;
-    const held = state.book.positions.PIBTL || { qty: 0, cost: 0 };
+    const held = state.book.positions[state.symbol] || { qty: 0, cost: 0 };
     const market = held.qty * company.price;
     app.innerHTML = `
       <section class="hero">
         <div class="kicker">Paper desk · risk-free practice</div>
-        <h1>Rehearse a PIBTL order</h1>
+        <h1>Rehearse a ${escapeHtml(company.symbol)} order</h1>
         <p class="lede">Fills use the latest DPS last price of Rs ${money(company.price)}. Virtual cash starts at Rs 100,000. This is not a broker.</p>
         <div class="grid four section">
           <div class="stat"><span>Cash</span><strong>Rs ${money(state.book.cash)}</strong></div>
@@ -322,9 +374,9 @@ async function trade() {
       <section class="card section">
         <h2>Paper fills</h2>
         <table>
-          <thead><tr><th>Time</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Value</th></tr></thead>
+          <thead><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Value</th></tr></thead>
           <tbody>
-            ${state.book.fills.slice().reverse().map((fill) => `<tr><td>${fill.time}</td><td>${fill.side}</td><td class="num">${fill.qty}</td><td class="num">${money(fill.price)}</td><td class="num">${money(fill.qty * fill.price)}</td></tr>`).join("") || `<tr><td colspan="5">No paper fills yet.</td></tr>`}
+            ${state.book.fills.slice().reverse().map((fill) => `<tr><td>${escapeHtml(fill.time)}</td><td>${escapeHtml(fill.symbol || "PIBTL")}</td><td>${escapeHtml(fill.side)}</td><td class="num">${fill.qty}</td><td class="num">${money(fill.price)}</td><td class="num">${money(fill.qty * fill.price)}</td></tr>`).join("") || `<tr><td colspan="6">No paper fills yet.</td></tr>`}
           </tbody>
         </table>
       </section>
@@ -336,7 +388,7 @@ async function trade() {
       const msg = document.getElementById("trade-msg");
       if (!qty || qty < 1) { msg.textContent = "Enter a whole share quantity."; return; }
       const value = qty * company.price;
-      const pos = state.book.positions.PIBTL || { qty: 0, cost: 0 };
+      const pos = state.book.positions[state.symbol] || { qty: 0, cost: 0 };
       if (side === "buy") {
         if (value > state.book.cash) { msg.textContent = "Not enough virtual cash."; return; }
         state.book.cash -= value;
@@ -348,8 +400,8 @@ async function trade() {
         pos.cost = pos.qty ? pos.cost * ((pos.qty - qty) / pos.qty) : 0;
         pos.qty -= qty;
       }
-      state.book.positions.PIBTL = pos;
-      state.book.fills.push({ time: new Date().toLocaleString(), side, qty, price: company.price });
+      state.book.positions[state.symbol] = pos;
+      state.book.fills.push({ time: new Date().toLocaleString(), symbol: state.symbol, side, qty, price: company.price });
       saveBook();
       trade();
     };
@@ -364,7 +416,7 @@ function architecture() {
     <section class="hero">
       <div class="kicker">High-level diagram</div>
       <h1>How the pieces work together</h1>
-      <p class="lede">A browser app talks to a local Khoj PSX server. The server reads the public PSX company page, attaches the PIBTL results filing, and returns a cited reading. The journey and paper desk use that same quote.</p>
+      <p class="lede">A browser app talks to a local Khoj PSX server. The server reads the selected company’s public PSX page, attaches a filing extract when one is stored, and returns a cited reading. The journey and paper desk use that same quote.</p>
       <div class="diagram section">
         <div class="lane"><h3>Investor</h3><div class="nodes"><div class="node"><strong>Web app</strong>Journey, reader, paper desk, architecture</div></div></div>
         <div class="arrow">asks for a symbol, a lesson, or a question</div>
@@ -375,9 +427,9 @@ function architecture() {
         </div></div>
         <div class="arrow">fetches and parses public pages</div>
         <div class="lane"><h3>Inputs</h3><div class="nodes">
-          <div class="node"><strong>PSX DPS</strong>dps.psx.com.pk/company/PIBTL quote, profile, financials, ratios, announcements</div>
-          <div class="node"><strong>Peer pages</strong>PNSC, PICT, SLGL, BLUEX</div>
-          <div class="node"><strong>Filing vault</strong>September 2026 results PDF and quarterly report</div>
+          <div class="node"><strong>PSX DPS</strong>dps.psx.com.pk/company/${escapeHtml(state.symbol)} quote, profile, financials, ratios, announcements</div>
+          <div class="node"><strong>Peer pages</strong>Other companies in the same DPS sector, when a peer list is stored</div>
+          <div class="node"><strong>Filing vault</strong>PIBTL September 2026 results extract. Other symbols use the DPS page until a filing is added</div>
         </div></div>
         <div class="arrow">normalizes numbers and citations</div>
         <div class="lane"><h3>Reader engine</h3><div class="nodes">
@@ -404,4 +456,6 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
-route();
+document.getElementById("company-filter").addEventListener("input", renderPicker);
+document.getElementById("company-select").addEventListener("change", (event) => setSymbol(event.target.value));
+loadCompanies().then(route);
